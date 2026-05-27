@@ -293,7 +293,7 @@ th,td{padding:10px 12px;}
 
 <div class="loading-overlay" id="loading-overlay">
   <div class="loading-spinner"></div>
-  <div class="loading-text" id="loading-text">Firebase ulanmoqda...</div>
+  <div class="loading-text" id="loading-text">Yuklanmoqda...</div>
 </div>
 
 <div class="toast" id="toast"><span id="toast-icon">✓</span><span id="toast-msg"></span></div>
@@ -398,8 +398,7 @@ th,td{padding:10px 12px;}
 <div class="page" id="pg-result">
   <div style="position:relative;z-index:1;margin:auto;padding:40px 20px;display:flex;justify-content:center;align-items:center;width:100%;flex-direction:column;gap:16px;">
     <div class="fb-error-banner" id="fb-save-error">
-      ⚠️ <strong>Firebase saqlashda xato:</strong> <span id="fb-error-msg"></span><br>
-      <small style="opacity:0.8;margin-top:4px;display:block;">Firebase Console → Realtime Database → Rules bo'limida <code style="background:rgba(0,0,0,0.3);padding:2px 6px;border-radius:4px;">"write": true</code> qilib qo'ying.</small>
+      ⚠️ <strong>Firebase saqlashda xato:</strong> <span id="fb-error-msg"></span>
     </div>
     <div class="result-card">
       <span class="result-icon" id="result-icon">🏆</span>
@@ -493,119 +492,102 @@ let db = null;
 let fbReady = false;
 let fbConnectionChecked = false;
 
-// Firebase ni initialize qilish
 function initFirebase() {
   try {
     if (!firebase.apps.length) {
       firebase.initializeApp(firebaseConfig);
     }
     db = firebase.database();
-
-    // Connection status ni kuzatish
+    
+    let connected = false;
+    const connectionTimeout = setTimeout(() => {
+      if (!connected) {
+        console.warn('⚠️ Firebase connection timeout');
+        fbReady = true;
+        fbConnectionChecked = true;
+        showLoading(false);
+      }
+    }, 5000);
+    
     db.ref('.info/connected').on('value', (snap) => {
       if (snap.val() === true) {
+        clearTimeout(connectionTimeout);
+        connected = true;
         fbReady = true;
         fbConnectionChecked = true;
         console.log('✅ Firebase connected');
         showLoading(false);
-      } else {
-        console.log('⏳ Firebase disconnected');
       }
     });
-
+    
     return true;
   } catch (e) {
     console.error('❌ Firebase init error:', e);
-    showToast('Firebase ulanishda xato!', 'error');
+    fbReady = true;
     showLoading(false);
     return false;
   }
 }
 
-// ==================== FIREBASE SAVE FUNCTION (FIXED) ====================
+// ==================== FIREBASE SAVE FUNCTION ====================
 async function saveResult(resultData) {
-  // 1. Firebase tayyorligini tekshirish
   if (!fbReady || !db) {
-    console.error('Firebase not ready');
-    return { success: false, error: 'Firebase ulanmagan. Rules ni tekshiring.' };
+    return { success: false, error: 'Firebase ulanmagan' };
   }
 
-  // 2. Ma'lumotlarni tozalash (circular reference larni olib tashlash)
   let cleanData;
   try {
     cleanData = JSON.parse(JSON.stringify(resultData));
   } catch (e) {
-    console.error('Data cleaning error:', e);
-    cleanData = { ...resultData, sectionAnswers: {}, writings: {} };
+    cleanData = { ...resultData, sectionAnswers: {}, writings: [] };
   }
 
-  // 3. Firebase ga saqlash with timeout
   return new Promise((resolve) => {
     const timeout = setTimeout(() => {
-      console.error('Firebase timeout');
-      resolve({ success: false, error: 'Vaqt tugadi. Internet aloqasini tekshiring.' });
-    }, 15000); // 15 seconds timeout
+      resolve({ success: false, error: 'Vaqt tugadi' });
+    }, 15000);
 
     try {
       db.ref('results').push(cleanData)
         .then((ref) => {
           clearTimeout(timeout);
-          console.log('✅ Saved with key:', ref.key);
+          console.log('✅ Saved:', ref.key);
           resolve({ success: true, key: ref.key });
         })
         .catch((error) => {
           clearTimeout(timeout);
-          console.error('❌ Firebase push error:', error.code, error.message);
-
+          console.error('❌ Firebase error:', error.code, error.message);
+          
           let userMsg = error.message || 'Noma\'lum xato';
-
           if (error.code === 'PERMISSION_DENIED') {
-            userMsg = 'Ruxsat yo\'q! Firebase Console → Realtime Database → Rules ga o\'tib, ".write": true qiling.';
-          } else if (error.code === 'NETWORK_ERROR') {
-            userMsg = 'Internet aloqasi yo\'q yoki sekin.';
-          } else if (error.code === 'UNAVAILABLE') {
-            userMsg = 'Firebase serveriga ulanib bo\'lmadi.';
+            userMsg = 'Ruxsat yo\'q! Firebase Rules ni tekshiring.';
           }
-
+          
           resolve({ success: false, error: userMsg, code: error.code });
         });
     } catch (e) {
       clearTimeout(timeout);
-      console.error('Unexpected error:', e);
-      resolve({ success: false, error: 'Kutilmagan xato: ' + e.message });
+      resolve({ success: false, error: 'Xato: ' + e.message });
     }
   });
 }
 
 // ==================== FIREBASE GET FUNCTION ====================
 async function getResults() {
-  if (!fbReady || !db) {
-    console.log('Firebase not ready for read');
-    return [];
-  }
+  if (!fbReady || !db) return [];
 
   try {
     const snapshot = await db.ref('results').once('value');
-    if (!snapshot.exists()) {
-      console.log('📭 No results in database');
-      return [];
-    }
-
+    if (!snapshot.exists()) return [];
+    
     const data = snapshot.val();
-    const results = Object.values(data);
-
-    // Sort by date (newest first)
-    return results.sort((a, b) => {
+    return Object.values(data).sort((a, b) => {
       const dateA = a.raw ? new Date(a.raw).getTime() : 0;
       const dateB = b.raw ? new Date(b.raw).getTime() : 0;
       return dateB - dateA;
     });
   } catch (error) {
-    console.error('❌ Firebase read error:', error.code, error.message);
-
-    if (error.code === 'PERMISSION_DENIED') {
-      showToast('O\'qish uchun ruxsat yo\'q! Firebase Rules ni tekshiring.', 'error');
-    }
+    console.error('❌ Read error:', error);
     return [];
   }
 }
@@ -1486,14 +1468,14 @@ function finishTestEarly(){
   finishTest(true);
 }
 
-// ==================== FINISH TEST (IMPROVED) ====================
-const writings = {};
-currentLevel.sections.filter(s => s.type === 'writing').forEach(s => {
-  const safeKey = s.title.replace(/[.#$/[\]]/g, '_').replace(/\s+/g, '_');
-  writings[safeKey] = writingTexts[s.id] || '(Yozilmadi)';
-});
+// ==================== FINISH TEST (TUZATILGAN) ====================
+async function finishTest(cheated = false){
+  if(testFinished) return;
+  testFinished = true;
+  testStarted = false;
+  clearInterval(timer);
+  document.removeEventListener('visibilitychange', handleVis);
 
-  // Get latest answers from DOM
   const curSec = currentLevel.sections[currentSectionIdx];
   if(curSec){
     if(curSec.type === 'fitb'){
@@ -1514,7 +1496,6 @@ currentLevel.sections.filter(s => s.type === 'writing').forEach(s => {
     }
   }
 
-  // Calculate score
   let totalPoints = 0, earnedPoints = 0;
   currentLevel.sections.forEach(sec => {
     const sc = calcSectionScore(sec);
@@ -1528,13 +1509,16 @@ currentLevel.sections.filter(s => s.type === 'writing').forEach(s => {
   const secs = timeUsed % 60;
   const now = new Date();
 
-  // Collect writings
-  const writings = {};
+  // Writinglarni ARRAY sifatida saqlash (maxsus belgilar muammosi yo'q)
+  const writingsArray = [];
   currentLevel.sections.filter(s => s.type === 'writing').forEach(s => {
-    writings[s.title] = writingTexts[s.id] || '(Yozilmadi)';
+    writingsArray.push({
+      title: s.title,
+      content: writingTexts[s.id] || '(Yozilmadi)',
+      words: (writingTexts[s.id] || '').trim().split(/\s+/).filter(w => w).length
+    });
   });
 
-  // Clean sectionAnswers for Firebase
   const answersSnapshot = {};
   currentLevel.sections.forEach(sec => {
     const raw = sectionAnswers[sec.id] || {};
@@ -1559,16 +1543,14 @@ currentLevel.sections.filter(s => s.type === 'writing').forEach(s => {
     pct: pct,
     timeUsed: `${mins}:${String(secs).padStart(2,'0')}`,
     cheated: cheated,
-    writings: writings,
+    writings: writingsArray,
     sectionAnswers: answersSnapshot,
     date: now.toLocaleDateString('uz-UZ') + ' ' + now.toLocaleTimeString('uz-UZ', {hour:'2-digit', minute:'2-digit'}),
     raw: now.toISOString()
   };
 
-  // Show result first
   showResult(result);
 
-  // Save to Firebase in background
   const saveNote = document.getElementById('result-save-note');
   const saveErrBanner = document.getElementById('fb-save-error');
 
@@ -1592,7 +1574,7 @@ currentLevel.sections.filter(s => s.type === 'writing').forEach(s => {
 }
 
 function showResult(r){
-  const icon = r.pct>=90?'💎':r.pct>=75?'🏆':r.pct>=60?'🥇':r.pct>=45?'🥈':r.pct>=30?'🥉':'📚';
+  const icon = r.pct>=90?'💎':r.pct>=75?'🏆':r.pct>=60?'🥇':r.pct>=45?'🥈':r.pct>=30?'🥉':'';
   const title = r.pct>=75?'Ajoyib natija!':r.pct>=60?'Tabriklaymiz!':r.pct>=40?'Yaxshi harakat!':"Ko'proq mashq qiling!";
   document.getElementById('result-icon').textContent = icon;
   document.getElementById('result-title').textContent = title;
@@ -1648,7 +1630,7 @@ function switchTab(tab){
 
 async function renderAdmin(){
   if(!adminLoggedIn){ showPage('pg-admin-login'); return; }
-  document.getElementById('admin-stats').innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--muted);">⏳ Firebase dan yuklanmoqda...</div>`;
+  document.getElementById('admin-stats').innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--muted);">⏳ Yuklanmoqda...</div>`;
   const all = await getResults();
   _lastResults = all;
 
@@ -1657,7 +1639,7 @@ async function renderAdmin(){
   const cheated = all.filter(r => r.cheated).length;
   const todayCount = all.filter(r => r.raw && new Date(r.raw).toDateString()===today).length;
   const best = all.length ? Math.max(...all.map(r => r.pct)) : 0;
-  const writingCount = all.filter(r => r.writings && Object.keys(r.writings).some(k => r.writings[k] && r.writings[k] !== '(Yozilmadi)')).length;
+  const writingCount = all.filter(r => r.writings && r.writings.length > 0).length;
 
   document.getElementById('admin-stats').innerHTML = `
     <div class="stat-card animate-1"><div class="stat-label">Jami Testlar</div><div class="stat-value">${all.length}</div></div>
@@ -1724,11 +1706,14 @@ function showResultDetail(rStr){
   } else {
     lv.sections.forEach(sec => {
       if(sec.type === 'writing'){
-        const txt = r.writings && r.writings[sec.title];
-        if(txt && txt !== '(Yozilmadi)'){
+        const writingData = Array.isArray(r.writings) 
+          ? r.writings.find(w => w.title === sec.title)
+          : null;
+        
+        if(writingData && writingData.content && writingData.content !== '(Yozilmadi)'){
           html += `<div class="detail-section-block">
-            <div class="detail-section-title">✍️ ${sec.title}</div>
-            <div style="padding:14px 18px;font-size:14px;line-height:1.7;color:var(--text-soft);white-space:pre-wrap;">${txt}</div>
+            <div class="detail-section-title">✍️ ${writingData.title}</div>
+            <div style="padding:14px 18px;font-size:14px;line-height:1.7;color:var(--text-soft);white-space:pre-wrap;">${writingData.content}</div>
           </div>`;
         }
         return;
@@ -1825,21 +1810,21 @@ function closeDetailModal(){
 async function renderWritingPanel(){
   const panel = document.getElementById('writing-panel');
   panel.innerHTML = '<div style="text-align:center;padding:24px;color:var(--muted);">⏳ Yuklanmoqda...</div>';
-  const all = (await getResults()).filter(r =>
-    r.writings && Object.keys(r.writings).some(k => r.writings[k] && r.writings[k] !== '(Yozilmadi)')
-  ).reverse();
+  const all = (await getResults()).filter(r => r.writings && r.writings.length > 0).reverse();
+  
   if(!all.length){
     panel.innerHTML = '<div class="empty-state"><div style="font-size:40px;opacity:0.3;margin-bottom:12px;">✍️</div><div>Hali writing ishlari yo\'q</div></div>';
     return;
   }
+  
   panel.innerHTML = all.map(r => {
-    const writings = Object.entries(r.writings || {}).filter(([k,v]) => v && v !== '(Yozilmadi)');
-    return writings.map(([title, text]) => `<div class="writing-entry">
+    const writings = r.writings || [];
+    return writings.map(w => `<div class="writing-entry">
       <div class="writing-entry-header">
         <div><div class="writing-entry-name">${r.name}</div><div class="writing-entry-meta">${r.level} • ${r.date} • ${r.phone}</div></div>
-        <div style="text-align:right;"><span class="badge badge-blue">${title}</span><div style="font-size:12px;color:var(--muted);margin-top:4px;">${text.trim().split(/\s+/).filter(w=>w).length} so'z</div></div>
+        <div style="text-align:right;"><span class="badge badge-blue">${w.title}</span><div style="font-size:12px;color:var(--muted);margin-top:4px;">${w.words || 0} so'z</div></div>
       </div>
-      <div class="writing-entry-text">${text}</div>
+      <div class="writing-entry-text">${w.content}</div>
     </div>`).join('');
   }).join('');
 }
@@ -1892,28 +1877,17 @@ async function exportCSV(){
 }
 
 // ==================== INIT ====================
-window.addEventListener('load', async () => {
-  // Firebase ni initialize qilish
+window.addEventListener('load', () => {
+  console.log('🚀 App loading...');
   const fbInit = initFirebase();
-
-  if(!fbInit){
-    showLoading(false);
-    showToast("Firebase ulanishda xato!", 'error');
-    return;
-  }
-
-  // 8 sekund kutish (Firebase connection uchun)
-  let waited = 0;
-  const checkConnection = setInterval(() => {
-    waited += 500;
-    if(fbReady || waited >= 8000){
-      clearInterval(checkConnection);
-      if(!fbReady && !fbConnectionChecked){
-        console.warn('Firebase connection timeout - proceeding anyway');
-      }
+  
+  setTimeout(() => {
+    if (!fbConnectionChecked) {
+      console.warn('⏱ Loading timeout');
       showLoading(false);
+      fbReady = true;
     }
-  }, 500);
+  }, 3000);
 });
 </script>
 </body>
