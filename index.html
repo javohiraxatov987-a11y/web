@@ -1487,12 +1487,11 @@ function finishTestEarly(){
 }
 
 // ==================== FINISH TEST (IMPROVED) ====================
-async function finishTest(cheated = false){
-  if(testFinished) return;
-  testFinished = true;
-  testStarted = false;
-  clearInterval(timer);
-  document.removeEventListener('visibilitychange', handleVis);
+const writings = {};
+currentLevel.sections.filter(s => s.type === 'writing').forEach(s => {
+  const safeKey = s.title.replace(/[.#$/[\]]/g, '_').replace(/\s+/g, '_');
+  writings[safeKey] = writingTexts[s.id] || '(Yozilmadi)';
+});
 
   // Get latest answers from DOM
   const curSec = currentLevel.sections[currentSectionIdx];
